@@ -222,3 +222,14 @@ async def test_interruption_is_retried_and_not_counted(monkeypatch):
     monkeypatch.setattr(claude_cli, "call", always_interrupted)
     assert await async_client._try_claude("s", "u", "flash") is None
     assert async_client._claude_failures == 1     # the retry was interrupted too: one failure
+
+
+def test_marketmind_token_reaches_only_the_child(monkeypatch):
+    import os
+    from marketmind.gateway import claude_cli
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.delenv("MARKETMIND_CLAUDE_OAUTH_TOKEN", raising=False)
+    assert claude_cli.child_env() is None
+    monkeypatch.setenv("MARKETMIND_CLAUDE_OAUTH_TOKEN", " tok ")
+    assert claude_cli.child_env()["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in os.environ

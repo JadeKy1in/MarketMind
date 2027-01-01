@@ -60,6 +60,16 @@ def _workdir() -> Path:
     return d
 
 
+def child_env() -> dict[str, str] | None:
+    """Environment of the `claude` child. MARKETMIND_CLAUDE_OAUTH_TOKEN (long-lived token
+    from `claude setup-token`) is handed over under the CLI's own name here only, so the
+    owner's interactive Claude Code sessions keep their normal login. None = inherit."""
+    token = os.environ.get("MARKETMIND_CLAUDE_OAUTH_TOKEN", "").strip()
+    if not token:
+        return None
+    return {**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": token}
+
+
 def build_args(exe: str, model: str, system_file: str) -> list[str]:
     return [exe, "-p", "--model", model, "--output-format", "json",
             "--system-prompt-file", system_file, "--tools", "", "--no-session-persistence",
@@ -115,7 +125,7 @@ async def call(system_prompt: str, user_prompt: str, tier: str) -> dict:
             with open(user_file, "rb") as stdin:
                 proc = await asyncio.create_subprocess_exec(
                     *build_args(exe, model, system_file), cwd=str(_workdir()),
-                    stdin=stdin, stdout=asyncio.subprocess.PIPE,
+                    env=child_env(), stdin=stdin, stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE, creationflags=_CREATIONFLAGS)
             try:
                 out, err = await asyncio.wait_for(proc.communicate(), timeout=TIMEOUT_S)

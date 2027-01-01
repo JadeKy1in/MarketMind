@@ -20,5 +20,5 @@ powershell -ExecutionPolicy Bypass -File marketmind\scripts\switch_llm.ps1 statu
 - **自动降级**：Claude 调用失败（未登录、额度用完、超时）时这一次改走 DeepSeek；同一次运行连续失败 3 次后，其余调用全部改走 DeepSeek，并发站内警报。子进程被外部中断（退出码 0xC000013A，例如运行开头电脑进出待机，2026-09-30 / 10-01 因此整天退回 DeepSeek）不算 Claude 失败：等 30 秒重试一次，重试仍被中断才计 1 次失败；子进程以 CREATE_NO_WINDOW 启动，不弹控制台窗口。DeepSeek 密钥必须保留。
 - **降级标注**（2026-10-14）：只要有调用本该走 Claude 却改走了 DeepSeek Flash，日报正文开头加一行"⚠ Claude 不可用（原因），N 次调用已改用 DeepSeek Flash 代跑"，日报 JSON 带 `llm_fallback`，推送同样带这行；运行日志的 token 汇总行和 `token_usage.jsonl` 的 `fallback` 字段记次数。
 - DeepSeek 回复被输出上限截断且内容为空时，自动用翻倍的上限（最多 32768）重试一次。
-- 登录过期：长期无人值守时，可运行 `claude setup-token` 生成长期令牌，设为用户环境变量 `CLAUDE_CODE_OAUTH_TOKEN`。
+- 登录过期（2026-10-27、2026-12-20 两次）：先运行 `claude setup-token` 生成长期令牌，再运行 `marketmind\scripts\set_claude_token.ps1` 粘贴保存（输入不回显，测试通过才保存；`-Clear` 删除）。存为用户环境变量 `MARKETMIND_CLAUDE_OAUTH_TOKEN`，只传给 MarketMind 启动的 `claude` 子进程，不影响所有人自己的 Claude Code 登录。
 - 测试一律不调用 Claude（`tests/conftest.py` 把 `MARKETMIND_LLM` 固定为 deepseek）。
