@@ -429,7 +429,7 @@ async def _main_chain(config, tracker: StageTracker, news_items: list, discovery
     # Step 8: Decision — always runs (with fragility + per-stage calibration)
     decision = await _do_decision(l1_result, l2_result, l3_result, red_team, resonance,
                                    fragility, tracker, discovery_text=_discovery_text(discovery),
-                                   guard_context=None if mock else _main_guard_context(config))
+                                   guard_context=None if mock else _main_guard_context(config, discovery))
     await _do_daily_archive(config, l1_result, l2_result, resonance, tracker)
 
     # Mock runs must not overwrite today's real brief or calibration record
@@ -534,12 +534,15 @@ def _watch_items_or_none(decision, discovery) -> list | None:
         return None
 
 
-def _main_guard_context(config):
-    """Stop-cooldown / bear-trend inputs for the main pipeline's decision guard (owner
-    2026-11-20). Fails open: None (rules not run) if even loading breaks."""
-    from marketmind.pipeline.decision_guard import load_main_guard_context
+def _main_guard_context(config, discovery: dict | None = None):
+    """Stop-cooldown / bear-trend / news-origin inputs for the main pipeline's decision
+    guard (owner 2026-11-20, 2027-01-01). Fails open: None (rules not run) if even loading breaks."""
+    from marketmind.pipeline.decision_guard import load_main_guard_context, news_cards_allowed
     try:
-        return load_main_guard_context(_data_dir(config))
+        ctx = load_main_guard_context(_data_dir(config))
+        if not news_cards_allowed():
+            ctx.anomaly_longs = _anomaly_longs(discovery)
+        return ctx
     except Exception:
         logger.error("Main guard context not loaded; stop cooldown and bear protection "
                      "skipped today", exc_info=True)
@@ -1061,6 +1064,15 @@ def _discovery_origins(discovery: dict | None) -> dict[str, dict]:
         return {}
     from marketmind.discovery.runner import candidates
     return {c["ticker"].upper(): dict(c["origin"]) for c in candidates(discovery)}
+
+
+def _anomaly_longs(discovery: dict | None) -> frozenset[str]:
+    """Tickers the day's not-yet-priced anomalies point to as longs."""
+    if not discovery:
+        return frozenset()
+    from marketmind.discovery.runner import candidates
+    return frozenset(c["ticker"].upper() for c in candidates(discovery)
+                     if c["direction"] == "long")
 
 
 # decision WatchCard conditions carry "value"; the watchlist names the field per type

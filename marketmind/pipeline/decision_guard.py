@@ -17,6 +17,9 @@ baselines, the forced paper trade and the interactive path never do):
                   trend data never blocks: the card is kept and annotated (fail open);
   no stacking     a long card on a ticker that already has a pending / open 'main'
                   ledger record becomes a watch item (unreadable ledger: fail open).
+  news origin     (owner decision 2027-01-01) a long card that no cold-data anomaly of the
+                  day points to (long, not yet priced in) came from the news path and
+                  becomes a watch item. MARKETMIND_MAIN_NEWS_CARDS=1 turns this rule off.
 The forced paper trade never picks a ticker these rules downgraded that day.
 """
 from __future__ import annotations
@@ -24,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -102,6 +106,11 @@ CRYPTO_GROUP = "crypto"
 WATCH_EXPIRY_DAYS = 30           # downgraded card's watch window (outlasts the cooldown)
 BEAR_RECOVERY_MA = 200           # bear downgrade waits for close > SMA200 (trend rule)
 COOLDOWN_RECOVERY_MA = 20        # cooldown downgrade also waits for close > SMA20
+NEWS_CARDS_ENV = "MARKETMIND_MAIN_NEWS_CARDS"   # "1" lets news-path cards trade again
+
+
+def news_cards_allowed() -> bool:
+    return os.environ.get(NEWS_CARDS_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 @dataclass
@@ -111,11 +120,15 @@ class MainGuardContext:
     stops: ticker -> latest stop exit date (YYYY-MM-DD) of its 'main' ledger records.
     open_counts: ticker -> number of its pending / open 'main' ledger records.
     trend: ticker -> trend state; None when no usable trend file (fail open).
+    anomaly_longs: tickers a cold-data anomaly of the day points to as a long; None =
+        news-origin rule not run. An empty set (no anomaly, or the scan failed) means
+        every card is a news card.
     """
     today: date
     stops: dict[str, str] = field(default_factory=dict)
     open_counts: dict[str, int] = field(default_factory=dict)
     trend: dict[str, str] | None = None
+    anomaly_longs: frozenset[str] | None = None
     trend_file: str | None = None
     ledger_note: str = ""
     trend_note: str = ""
@@ -123,7 +136,8 @@ class MainGuardContext:
     def describe(self) -> dict:
         return {"today": self.today.isoformat(), "trend_file": self.trend_file,
                 "trend_available": self.trend is not None, "trend_note": self.trend_note,
-                "ledger_note": self.ledger_note, "stop_cooldown_days": STOP_COOLDOWN_DAYS}
+                "ledger_note": self.ledger_note, "stop_cooldown_days": STOP_COOLDOWN_DAYS,
+                "news_origin_rule": self.anomaly_longs is not None}
 
 
 def _is_crypto(ticker: str) -> bool:
@@ -207,6 +221,10 @@ def _main_rules(card, ctx: MainGuardContext, report: GuardReport) -> dict | None
         reasons.append(f"不叠仓：{t} 已有 {n_open} 笔主管线持仓未平")
         # watch triggers are 'watch' ledger rows, never 'main': no stacking of the main book
         conditions.append({"type": "close_above_ma", "value": COOLDOWN_RECOVERY_MA})
+    if ctx.anomaly_longs is not None and t not in ctx.anomaly_longs:
+        rules.append("news_origin")
+        reasons.append(f"新闻来源只观察：{t} 没有当天冷门数据异常支持做多")
+        conditions.append({"type": "breakout_20d", "value": None})
     if ctx.trend is None:
         note = f"趋势数据不可用（{ctx.trend_note or '无趋势文件'}），空头趋势保护未生效，不拦截"
         report.annotations.append({"ticker": t, "rule": "bear_trend", "note": note})

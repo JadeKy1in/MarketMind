@@ -238,3 +238,32 @@ async def test_downgraded_card_becomes_watch_card_and_forced_trade_is_untouched(
     assert "[guard]" in out.summary and "止损冷却" in out.summary
     # no context (interactive path, tests, mock runs): unchanged behaviour
     assert [c.ticker for c in plain.decision_cards] == ["XOM"] and plain.main_guard is None
+
+
+# ── news origin (owner decision 2027-01-01) ────────────────────────────────
+
+def test_news_cards_become_watch_items_and_anomaly_longs_stay():
+    l3 = Layer3BatchResult(results=[green("XLV"), green("UUP")])
+    c = ctx()
+    c.anomaly_longs = frozenset({"UUP"})
+    rep = enforce([card("XLV"), card("UUP")], l3, main=c)
+    (d,) = rep.downgraded
+    assert d["ticker"] == "XLV" and d["rules"] == ["news_origin"] and "新闻来源只观察" in d["reason"]
+    assert [x.ticker for x in rep.kept] == ["UUP"]
+    from marketmind.pipeline.orchestration import _watch_condition
+    from marketmind.watchlist.conditions import validate_conditions
+    assert validate_conditions([_watch_condition(x) for x in d["conditions"]]) == [{"type": "breakout_20d"}]
+
+
+def test_guard_context_marks_long_anomalies_and_switch_restores_news_cards(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from marketmind.discovery import runner
+    from marketmind.pipeline import orchestration as orch
+    monkeypatch.setattr(runner, "candidates", lambda rep: [
+        {"ticker": "UUP", "direction": "long"}, {"ticker": "KRE", "direction": "short"}])
+    monkeypatch.delenv("MARKETMIND_MAIN_NEWS_CARDS", raising=False)
+    cfg = SimpleNamespace(data_dir=str(tmp_path))
+    assert orch._main_guard_context(cfg, {"x": 1}).anomaly_longs == frozenset({"UUP"})
+    assert orch._main_guard_context(cfg, None).anomaly_longs == frozenset()   # no scan: all news
+    monkeypatch.setenv("MARKETMIND_MAIN_NEWS_CARDS", "1")
+    assert orch._main_guard_context(cfg, {"x": 1}).anomaly_longs is None

@@ -74,6 +74,13 @@ class Trial:
     status: str = "running"       # running | passed | failed | insufficient | approved | rejected
     result: dict = field(default_factory=dict)
     decided_at: str | None = None
+    treatment: str = ""           # auto_beta.TREATMENTS key; "" on trials before 2027-01-01
+
+
+def deciding(trials: list[Trial], today: str) -> list[Trial]:
+    """Running trials that still decide. After `ends` a trial only waits for its records
+    to settle (no LLM call), so it does not hold a MAX_RUNNING slot (2027-01-01)."""
+    return [t for t in trials if t.status == "running" and t.ends > today]
 
 
 def base_dir() -> Path:
@@ -216,13 +223,14 @@ def parent_hold(store, parent_id: str) -> int:
 
 
 async def propose(parent_id: str, kind: str, note: str, *, store=None, call=_call_llm,
-                  today: str | None = None, folder: Path | None = None) -> Trial:
+                  today: str | None = None, folder: Path | None = None,
+                  treatment: str = "") -> Trial:
     if kind not in ("challenger", "beta"):
         raise ValueError("kind must be challenger or beta")
     today = today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     trials = load(folder)
     running = [t for t in trials if t.status == "running"]
-    if len(running) >= MAX_RUNNING:
+    if len(deciding(trials, today)) >= MAX_RUNNING:
         raise ValueError(f"{MAX_RUNNING} trials already running")
     if any(t.parent_id == parent_id for t in running):
         raise ValueError(f"{parent_id} already has a running trial")
@@ -242,7 +250,8 @@ async def propose(parent_id: str, kind: str, note: str, *, store=None, call=_cal
             + review_sections(store, parent, folder))
     variant = await rewrite(original, SYSTEM_PROMPT, user, call)
     trial = Trial(uuid.uuid4().hex[:8], kind, parent_id, note.strip()[:500], today,
-                  add_trading_days(today, trial_bars_for(parent_hold(store, parent_id))))
+                  add_trading_days(today, trial_bars_for(parent_hold(store, parent_id))),
+                  treatment=treatment)
     pf = prompt_file(trial.trial_id, folder)
     pf.parent.mkdir(parents=True, exist_ok=True)
     pf.write_text(variant + "\n", encoding="utf-8")

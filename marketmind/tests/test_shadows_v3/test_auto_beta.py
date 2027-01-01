@@ -201,3 +201,36 @@ def test_weekend_step_marks_retry_as_degraded(tmp_path, monkeypatch):
     asyncio.run(orch.auto_beta_step(SimpleNamespace(data_dir=str(tmp_path))))
     assert orch._step_failures == ["auto beta"]
     orch._reset_step_failures()
+
+
+# ── treatments (owner decision 2027-01-01) ─────────────────────────────────
+
+def _mixed():
+    rows = _rows(WORST, -0.05, 10, 5) + _rows(WORST, 0.01, 10, 5)
+    for e in rows[:10]:
+        e.direction = "short"
+    return rows
+
+
+def test_treatment_needs_two_groups_and_least_used_one_wins():
+    assert set(auto_beta.treatment_options(_rows(WORST, -0.01, 30, 6))) == {"evidence"}
+    opts = auto_beta.treatment_options(_mixed())
+    assert opts["direction"]["gap"] == pytest.approx(0.06) and "默认只做多" in opts["direction"]["hint"]
+    old = [trials.Trial("o", "beta", "p", "x", "2026-10-24", "2027-02-12")]   # "" counts as evidence
+    assert auto_beta.pick_treatment(opts, old) == "direction"
+    assert auto_beta.pick_treatment({"evidence": {"gap": 0.0}}, old) == "evidence"
+
+
+def test_treatment_is_stored_on_the_trial(env):
+    for e in _mixed():
+        env.store.add(e, created_at=e.created_at)
+    res = asyncio.run(auto_beta.run(env.store, today=SAT, folder=env.folder, call=FakeLLM()))
+    t = next(t for t in trials.load(env.folder) if t.parent_id == WORST)
+    assert t.treatment == "direction" and "只改方向" in t.note
+    assert res["proposed"][0]["treatment"] == "direction"
+
+
+def test_trial_waiting_for_settlement_frees_its_slot():
+    a = trials.Trial("a", "beta", "p", "x", "2026-10-24", "2027-01-01")
+    b = trials.Trial("b", "beta", "q", "x", "2026-10-24", "2027-02-01")
+    assert trials.deciding([a, b], "2027-01-02") == [b]
